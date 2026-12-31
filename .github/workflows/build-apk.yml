@@ -1,0 +1,82 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/build-apk.yml']
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Project banayein
+        run: |
+          mkdir -p app/www
+          cp index.html manifest.json icon-192.png icon-512.png app/www/
+          cd app
+          npm init -y
+          npm install @capacitor/core@8 @capacitor/android@8 @capacitor/filesystem@8 @capacitor/share@8 @capacitor-community/admob@8
+          npm install -D @capacitor/cli@8
+          echo '{"appId":"com.shri108.gpscamera","appName":"GPS Camera","webDir":"www"}' > capacitor.config.json
+          npx cap add android
+      - name: Ads, Save button aur permissions jodein
+        run: |
+          cat > patch.py <<'PY'
+          p='app/www/index.html'
+          h=open(p).read()
+          h='\n'.join(l for l in h.split('\n') if 'serviceWorker' not in l)
+          js='''<script>
+          const {AdMob,Filesystem,Share}=Capacitor.Plugins;
+          let saves=0;
+          async function ads(){
+            await AdMob.initialize();
+            AdMob.addListener('bannerAdSizeChanged',s=>document.body.style.paddingBottom=s.height+'px');
+            await AdMob.showBanner({adId:'ca-app-pub-3940256099942544/6300978111',adSize:'BANNER',position:'BOTTOM_CENTER',isTesting:true});
+          }
+          ads().catch(console.log);
+          $('save').textContent='Save / Share karein';
+          $('save').onclick=async()=>{
+            try{
+              const data=await new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result.split(',')[1]);f.readAsDataURL(blob)});
+              const out=await Filesystem.writeFile({path:`gps-${Date.now()}.jpg`,data,directory:'CACHE'});
+              await Share.share({files:[out.uri]});
+            }catch(e){console.log(e)}
+            if(++saves%3===0){
+              try{
+                await AdMob.prepareInterstitial({adId:'ca-app-pub-3940256099942544/1033173712',isTesting:true});
+                await AdMob.showInterstitial();
+              }catch(e){console.log(e)}
+            }
+          };
+          </script></body>'''
+          assert '</body>' in h
+          open(p,'w').write(h.replace('</body>',js))
+          m='app/android/app/src/main/AndroidManifest.xml'
+          x=open(m).read()
+          perms=''.join(f'<uses-permission android:name="android.permission.{n}" />\n' for n in ['CAMERA','ACCESS_COARSE_LOCATION','ACCESS_FINE_LOCATION'])
+          x=x.replace('<application',perms+'<application',1)
+          x=x.replace('</application>','<meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-3940256099942544~3347511713"/>\n</application>')
+          x=x.replace('@mipmap/ic_launcher_round','@drawable/appicon').replace('@mipmap/ic_launcher','@drawable/appicon')
+          open(m,'w').write(x)
+          PY
+          python3 patch.py
+          mkdir -p app/android/app/src/main/res/drawable
+          cp icon-512.png app/android/app/src/main/res/drawable/appicon.png
+      - name: APK banayein
+        run: |
+          cd app
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GPS-Camera-APK
+          path: app/android/app/build/outputs/apk/debug/app-debug.apk
+          
