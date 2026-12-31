@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="hi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>GPS Camera</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#06231d">
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#06231d;color:#fff;font:15px system-ui,sans-serif}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{flex:1;position:relative;min-height:0}
+video,img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+[hidden]{display:none!important}
+#info{padding:10px 14px;border-left:4px solid #ffc83d;margin:8px;white-space:pre-line}
+nav{display:flex;gap:10px;justify-content:center;padding:10px}
+button{border:0;border-radius:8px;padding:14px 20px;font-size:16px;background:#174a3f;color:#fff}
+.main{background:#ffc83d;color:#06231d;font-weight:700}
+button:disabled{opacity:.4}
+</style></head><body>
+<main><video id="v" autoplay playsinline muted></video><img id="p" alt="Li gayi photo" hidden></main>
+<div id="info">Camera aur location ki permission dijiye…</div>
+<nav>
+<button id="flip">Camera badlein</button>
+<button id="shot" class="main" disabled>Photo lein</button>
+<button id="save" class="main" hidden>Save karein</button>
+<button id="again" hidden>Dobara lein</button>
+</nav>
+<script>
+const $=id=>document.getElementById(id);
+let facing='environment',stream,pos,address='',last,blob;
+async function camera(){
+  stream?.getTracks().forEach(t=>t.stop());
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1920},height:{ideal:1080}}});
+    $('v').srcObject=stream;
+  }catch(e){$('info').textContent='Camera nahi khula. Settings mein camera permission on karein.'}
+}
+const lines=()=>pos?[address,
+ `Lat ${pos.latitude.toFixed(6)}, Long ${pos.longitude.toFixed(6)}`,
+ `Accuracy ±${Math.round(pos.accuracy)} m`,
+ new Date().toLocaleString('en-IN')].filter(Boolean):[];
+function show(){if(pos){$('info').textContent=lines().join('\n');$('shot').disabled=false}}
+async function lookup(c){
+  if(last&&Math.hypot(c.latitude-last[0],c.longitude-last[1])<0.0005)return;
+  if(Date.now()-(lookup.t||0)<10000)return;
+  lookup.t=Date.now();
+  try{
+    const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${c.latitude}&lon=${c.longitude}`);
+    const d=await r.json();address=d.display_name||'';last=[c.latitude,c.longitude];show();
+  }catch(e){address=''}
+}
+navigator.geolocation.watchPosition(g=>{pos=g.coords;show();lookup(pos)},
+ ()=>$('info').textContent='Location nahi mili. GPS aur location permission on karein.',
+ {enableHighAccuracy:true,maximumAge:5000});
+function wrap(x,text,max){
+  const out=[];let l='';
+  for(const w of text.split(' ')){const t=l?l+' '+w:w;if(x.measureText(t).width>max&&l){out.push(l);l=w}else l=t}
+  return out.concat(l);
+}
+function view(taken){
+  $('p').hidden=$('save').hidden=$('again').hidden=!taken;
+  $('v').hidden=$('shot').hidden=$('flip').hidden=taken;
+}
+$('shot').onclick=()=>{
+  const v=$('v');if(!v.videoWidth)return;
+  const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;
+  const x=c.getContext('2d');x.drawImage(v,0,0);
+  const s=Math.round(Math.min(c.width,c.height)/34);
+  x.font=`${s}px system-ui`;
+  const all=lines().flatMap(l=>wrap(x,l,c.width-3*s));
+  const h=all.length*s*1.35+s;
+  x.fillStyle='rgba(6,35,29,.75)';x.fillRect(0,c.height-h,c.width,h);
+  x.fillStyle='#ffc83d';x.fillRect(0,c.height-h,s/2,h);
+  x.fillStyle='#fff';x.textBaseline='top';
+  all.forEach((l,i)=>x.fillText(l,s*1.5,c.height-h+s/2+i*s*1.35));
+  c.toBlob(b=>{blob=b;URL.revokeObjectURL($('p').src);$('p').src=URL.createObjectURL(b);view(true)},'image/jpeg',0.92);
+};
+$('save').onclick=()=>{
+  const a=document.createElement('a');a.href=$('p').src;a.download=`gps-${Date.now()}.jpg`;a.click();
+};
+$('again').onclick=()=>view(false);
+$('flip').onclick=()=>{facing=facing==='user'?'environment':'user';camera()};
+setInterval(show,1000);
+camera();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
